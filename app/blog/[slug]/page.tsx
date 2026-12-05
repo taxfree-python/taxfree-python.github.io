@@ -183,8 +183,11 @@ export default async function BlogPost({ params }: PageProps) {
               '& li': { mb: 0.5, fontSize: '0.9375rem' },
               '& a': { color: 'text.secondary' },
             },
+            // The caption block is centred under its figure; multi-line text reads left-aligned.
             '& p.article-caption': {
-              textAlign: 'center',
+              display: 'table',
+              mx: 'auto',
+              textAlign: 'left',
             },
             '& .article-table': {
               overflowX: 'auto',
