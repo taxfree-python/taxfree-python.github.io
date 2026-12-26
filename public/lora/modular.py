@@ -10,8 +10,10 @@ initialization; the train/test split is the same for every seed.
 Usage: uv run python modular.py [--seed N] [--out DIR] [--no-profile]
 Needs one CUDA GPU and torch only. Writes to DIR (default: the current directory):
   results.json  metrics; within a task, add_* is addition and new_* is the task's operation
+  L2_D64.pt     the pretrained state_dict on the CPU, saved before the stability check
   states.pt     plain Transformer state_dicts on the CPU, with LoRA merged into W
   timing.json   phase timings, unless --no-profile is given
+Fails before any fine-tuning unless pretraining ends stable (see is_stable).
 """
 
 import argparse
@@ -33,7 +35,10 @@ LINEARS = ["q", "k", "v", "o", "up", "down"]  # per block: the matrices "dense" 
 TASKS = ["sub", "mul"]
 DATA_SEED = 42  # fixes the train/test split, whatever --seed is
 LR = 1e-3
-PRETRAIN = {"weight_decay": 1.0, "steps": 5000}
+PRETRAIN = {"weight_decay": 1.0, "steps": 5000,
+            # LR until decay_start, linear to final_factor * LR at decay_end, then constant
+            "lr_schedule": {"decay_start": 2500, "decay_end": 4500, "final_factor": 0.01}}
+STABLE_EVALS = 6  # final pretraining evaluations that must all be perfect: 4500, 4600, ..., 5000
 FINETUNE = {"weight_decay": 0.0, "steps": 2000}
 RANKS = [1, 4, 16]
 LORA_STD = 0.1
@@ -163,15 +168,25 @@ def summary(metrics):
     return "  ".join(f"{k[:-4]} {metrics[k]:6.1%}" for k in metrics if k.endswith("_acc"))
 
 
-def train(name, model, op, max_steps, weight_decay, data, split, timeline):
+def scheduled_lr(schedule, step):
+    start, end = schedule["decay_start"], schedule["decay_end"]
+    progress = min(max((step - start) / (end - start), 0.0), 1.0)
+    return LR * (1 - progress * (1 - schedule["final_factor"]))
+
+
+def train(name, model, op, max_steps, weight_decay, data, split, timeline, lr_schedule=None):
     """Full-batch AdamW on one operation. Returns the history and early gradient norms (LoRA only).
 
     Steps 1..WARMUP run eagerly. One more step is then captured as a CUDA graph; capturing records
     the kernels without running them, so every later step is exactly one replay.
+
+    With lr_schedule, the learning rate is a GPU scalar that the graph reads at each replay. It is
+    set once before each block of BLOCK steps, to the schedule value at the end of that block.
     """
     x, y = (tensor[split["train"]] for tensor in data[op])
     params = [p for p in model.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(params, lr=LR, weight_decay=weight_decay, fused=True, capturable=True)
+    lr = LR if lr_schedule is None else torch.tensor(LR, device="cuda")
+    optimizer = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay, fused=True, capturable=True)
     lora = [m for m in model.modules() if isinstance(m, LoRALinear)]
     history, grad_norms = [{"step": 0} | evaluate(model, data, split)], []
 
@@ -196,6 +211,8 @@ def train(name, model, op, max_steps, weight_decay, data, split, timeline):
 
     done = WARMUP
     for end in range(BLOCK, max_steps + 1, BLOCK):
+        if lr_schedule is not None:
+            lr.fill_(scheduled_lr(lr_schedule, end))
         with timeline.phase(name, "train", done + 1, end):
             for _ in range(end - done):
                 graph.replay()
@@ -206,6 +223,28 @@ def train(name, model, op, max_steps, weight_decay, data, split, timeline):
             print(f"{name:12s} {end:5d}  {summary(history[-1])}", flush=True)
     assert optimizer.state[params[0]]["step"].item() == max_steps
     return history, grad_norms
+
+
+def is_stable(history, split):
+    """Whether all addition pairs, train and test, are correct at each of the last STABLE_EVALS evals.
+
+    Accuracies are turned back into counts, because a fp32 mean of ones need not be exactly 1.
+    """
+    return all(round(row[f"add_{name}_acc"] * len(rows)) == len(rows)
+               for row in history[-STABLE_EVALS:] for name, rows in split.items())
+
+
+def pretrain(name, model, data, split, timeline):
+    """Train model on addition and rescale its NEW embedding. Returns the history and is_stable."""
+    history, _ = train(name, model, "add", PRETRAIN["steps"], PRETRAIN["weight_decay"],
+                       data, split, timeline, PRETRAIN["lr_schedule"])
+    # The unused NEW embedding only saw weight decay. Match the norm of plus.
+    with torch.no_grad():
+        tokens = model.tokens.weight
+        tokens[NEW].mul_(tokens[PLUS].norm() / tokens[NEW].norm())
+    stable = is_stable(history, split)
+    print(f"{name}: stable {stable}", flush=True)
+    return history, stable
 
 
 def build(start, condition, rank, seed):
@@ -302,16 +341,16 @@ def main():
                                      "reserved": torch.cuda.max_memory_reserved()}
         (args.out / "results.json").write_text(json.dumps(results, indent=1))
 
-    history, _ = train("pretrain", model, "add", PRETRAIN["steps"], PRETRAIN["weight_decay"],
-                        data, split, timeline)
-    # The unused NEW embedding only saw weight decay. Match the norm of plus.
-    with torch.no_grad():
-        tokens = model.tokens.weight
-        tokens[NEW].mul_(tokens[PLUS].norm() / tokens[NEW].norm())
+    history, stable = pretrain("pretrain", model, data, split, timeline)
     start = {k: v.detach().clone() for k, v in model.state_dict().items()}
-    results["pretrain"] = {"steps": history[-1]["step"], "history": history}
+    results["pretrain"] = {"steps": history[-1]["step"], "stable": stable, "history": history}
     save()
     states = {"initial": cpu_copy(initial), "pretrain": cpu_copy(start)}
+    torch.save(states["pretrain"], args.out / f"L{LAYERS}_D{D}.pt")
+    if not stable:
+        if timeline.enabled:
+            timeline.save(args.out / "timing.json")
+        raise RuntimeError("pretraining is not stable; no fine-tuning was run")
 
     conditions = [("full", start, "full", None), ("dense", start, "dense", None)]
     conditions += [(f"lora_r{r}", start, "lora", r) for r in RANKS]

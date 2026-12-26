@@ -22,7 +22,7 @@ const states = [
 const panels = data.find(({ seed }) => seed === 42)!.layers[2]!.panels;
 
 const highlightedB = 5;
-const highlightedK = [7, 11, 15];
+const highlightedK = [1, 7, 11, 15];
 
 /** The scatter and the bars share one frame, so they line up both stacked and side by side. */
 const viewBox = '0 0 200 146';
@@ -102,7 +102,7 @@ function Frequencies({ label, panel, color }: { label: string; panel: Panel; col
           <text x={x(k)} y={frame.bottom + 18} textAnchor="middle" fill={neutral.ink}>{k}</text>
         </g>
       ))}
-      <text x={x(1)} y={frame.bottom + 18} textAnchor="middle" fill={neutral.muted}>k</text>
+      <text x={frame.left - 9} y={frame.bottom + 18} textAnchor="end" fill={neutral.muted}>k</text>
     </svg>
   );
 }

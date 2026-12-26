@@ -2,12 +2,15 @@
 
 Data, split, initialization, training routine and hyperparameters come from modular.py; only the
 architecture changes. The first architecture is the one in modular.py, and it also fine-tunes with
-weight decay 1 from the same pretrained snapshot.
+weight decay 1 from the same pretrained snapshot. All architectures are pretrained first, and nothing
+is fine-tuned unless every one of them ends stable (see is_stable in modular.py).
 
-Usage: uv run python depth.py [--seed N] --out DIR
-Needs one CUDA GPU and torch only. Writes to DIR after each architecture:
-  results.json  parameter counts, correct counts, histories and peak memory
+Usage: uv run python depth.py [--seed N] [--pretrain-only] --out DIR
+--pretrain-only stops after pretraining and records stability without failing on it.
+Needs one CUDA GPU and torch only. Writes to DIR as each architecture finishes a phase:
+  results.json  parameter counts, correct counts, stability, histories and peak memory
   timing.json   phase timings, with conditions named <architecture>/<run>
+  L*_D*.pt      the pretrained state_dict of each architecture, on the CPU
 """
 
 import argparse
@@ -55,42 +58,50 @@ def show(label, counts):
     print(f"{label}: {cells}", flush=True)
 
 
-def run(name, weight_decays, seed, data, split, groups, timeline):
-    """Pretrain the architecture set in modular's globals, then fine-tune one copy per weight decay."""
+def select(architecture):
+    """Set the architecture in modular's globals and restart the peak-memory measurement."""
+    m.LAYERS, m.D, m.FF, m.HEADS = architecture
+    gc.collect()  # release the previous model before measuring this one's peak
+    torch.cuda.reset_peak_memory_stats()
+    return f"L{m.LAYERS}_D{m.D}"
+
+
+def pretrain(name, seed, data, split, groups, timeline):
+    """Pretrain the selected architecture. Returns its result and its state_dict on the CPU."""
     torch.manual_seed(seed)
     model = m.Transformer().cuda()
     result = {"layers": m.LAYERS, "d": m.D, "ff": m.FF, "heads": m.HEADS,
               "parameters": sum(p.numel() for p in model.parameters())}
     print(f"{name}: {result['parameters']} parameters", flush=True)
 
-    history, _ = m.train(f"{name}/pretrain", model, "add", m.PRETRAIN["steps"],
-                         m.PRETRAIN["weight_decay"], data, split, timeline)
-    with torch.no_grad():  # as in modular.py: match the norm of the unused NEW embedding to plus
-        tokens = model.tokens.weight
-        tokens[m.NEW].mul_(tokens[m.PLUS].norm() / tokens[m.NEW].norm())
-    start = {k: v.detach().clone() for k, v in model.state_dict().items()}
-    result["pretrain"] = {"weight_decay": m.PRETRAIN["weight_decay"],
+    history, stable = m.pretrain(f"{name}/pretrain", model, data, split, timeline)
+    result["pretrain"] = {"weight_decay": m.PRETRAIN["weight_decay"], "stable": stable,
                           "add_counts": count_correct(model, data["add"], groups), "history": history}
     show(f"{name}/pretrain add", result["pretrain"]["add_counts"])
+    return result, m.cpu_copy(model.state_dict())
 
+
+def finetune(name, start, weight_decays, seed, data, split, groups, timeline):
+    """Fully fine-tune one copy of start on multiplication per weight decay."""
     task_data = {"add": data["add"], "new": data["mul"]}
-    result["mul"] = {}
+    results = {}
     for weight_decay in weight_decays:
         label = f"{name}/mul_wd{weight_decay:g}"
         model = m.build(start, "full", None, seed)
         history, _ = m.train(label, model, "new", m.FINETUNE["steps"], weight_decay,
                              task_data, split, timeline)
         counts = count_correct(model, task_data["new"], groups)
-        result["mul"][f"wd{weight_decay:g}"] = {"weight_decay": weight_decay, "mul_counts": counts,
-                                                "history": history}
+        results[f"wd{weight_decay:g}"] = {"weight_decay": weight_decay, "mul_counts": counts,
+                                          "history": history}
         show(label, counts)
-    return result
+    return results
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--pretrain-only", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -109,18 +120,34 @@ def main():
         "architectures": {},
     }
 
-    for i, (layers, width, ff, heads) in enumerate(ARCHITECTURES):
-        m.LAYERS, m.D, m.FF, m.HEADS = layers, width, ff, heads
-        name = f"L{layers}_D{width}"
-        gc.collect()  # release the previous architecture before measuring this one's peak
-        torch.cuda.reset_peak_memory_stats()
-        weight_decays = [0.0, 1.0] if i == 0 else [0.0]
-        result = run(name, weight_decays, args.seed, data, split, groups, timeline)
-        result["peak_allocated_bytes"] = torch.cuda.max_memory_allocated()
-        results["architectures"][name] = result
+    def save(name, peak):
+        results["architectures"][name]["peak_allocated_bytes"] = peak
         (args.out / "results.json").write_text(json.dumps(results, indent=1))
         timeline.save(args.out / "timing.json")
-        print(f"{name}: peak allocated {result['peak_allocated_bytes'] / 2**20:.0f} MiB", flush=True)
+        print(f"{name}: peak allocated {peak / 2**20:.0f} MiB", flush=True)
+
+    starts = {}
+    for architecture in ARCHITECTURES:
+        name = select(architecture)
+        result, starts[name] = pretrain(name, args.seed, data, split, groups, timeline)
+        results["architectures"][name] = result
+        torch.save(starts[name], args.out / f"{name}.pt")
+        save(name, torch.cuda.max_memory_allocated())
+
+    if args.pretrain_only:
+        return
+    unstable = [name for name, result in results["architectures"].items()
+                if not result["pretrain"]["stable"]]
+    if unstable:
+        raise RuntimeError(f"pretraining is not stable for {unstable}; no fine-tuning was run")
+
+    for i, architecture in enumerate(ARCHITECTURES):
+        name = select(architecture)
+        result = results["architectures"][name]
+        weight_decays = [0.0, 1.0] if i == 0 else [0.0]
+        result["mul"] = finetune(name, starts[name], weight_decays, args.seed,
+                                 data, split, groups, timeline)
+        save(name, max(result["peak_allocated_bytes"], torch.cuda.max_memory_allocated()))
 
 
 if __name__ == "__main__":
