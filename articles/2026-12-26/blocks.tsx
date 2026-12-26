@@ -2,6 +2,7 @@ import type { ArticleBlocks } from '@/lib/article-blocks';
 import type { blockNames } from './data';
 import { ReadWrite, Spectrum } from './Geometry';
 import { Reflection } from './Reflection';
+import { Representation } from './Representation';
 import { SearchLine, Overlap } from './Subspaces';
 
 export const blocks: Record<typeof blockNames[number], ArticleBlocks[string]> = {
@@ -10,4 +11,5 @@ export const blocks: Record<typeof blockNames[number], ArticleBlocks[string]> = 
   search: () => <SearchLine />,
   overlap: () => <Overlap />,
   reflection: () => <Reflection />,
+  representation: () => <Representation />,
 } satisfies ArticleBlocks;

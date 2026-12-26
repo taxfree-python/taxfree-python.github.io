@@ -1,8 +1,17 @@
-"""LoRA from scratch on modular arithmetic: learn a + b (mod 31), then teach a - b (mod 31).
+"""LoRA from scratch on modular arithmetic: learn a + b (mod 31), then teach a new operation.
 
-Usage: uv run python modular.py [--out DIR] [--no-profile]
-Needs one CUDA GPU and torch only. Writes results.json and, unless --no-profile is given,
-timing.json to DIR (default: the current directory).
+One Transformer is pretrained on addition. From that single snapshot, independent copies learn
+subtraction (a - b) or multiplication (a * b), both mod 31. Both tasks write their operation with
+the same NEW token, so the vocabulary is the same for each; a copy only ever sees one of them.
+Each task compares full fine-tuning, dense changes to the block matrices, LoRA at several ranks,
+and training from the untrained initial weights ("scratch"). --seed sets the model and LoRA
+initialization; the train/test split is the same for every seed.
+
+Usage: uv run python modular.py [--seed N] [--out DIR] [--no-profile]
+Needs one CUDA GPU and torch only. Writes to DIR (default: the current directory):
+  results.json  metrics; within a task, add_* is addition and new_* is the task's operation
+  states.pt     plain Transformer state_dicts on the CPU, with LoRA merged into W
+  timing.json   phase timings, unless --no-profile is given
 """
 
 import argparse
@@ -17,11 +26,12 @@ from torch import nn
 from torch.nn.utils import get_total_norm
 
 P = 31
-PLUS, MINUS, EQUALS = P, P + 1, P + 2
+PLUS, NEW, EQUALS = P, P + 1, P + 2
 LAYERS, D, HEADS, FF = 2, 64, 4, 128
 LINEARS = ["q", "k", "v", "o", "up", "down"]  # per block: the matrices "dense" and LoRA change
 
-SEED = 42
+TASKS = ["sub", "mul"]
+DATA_SEED = 42  # fixes the train/test split, whatever --seed is
 LR = 1e-3
 PRETRAIN = {"weight_decay": 1.0, "steps": 5000}
 FINETUNE = {"weight_decay": 0.0, "steps": 2000}
@@ -122,14 +132,16 @@ class Timeline:
 
 
 def make_data():
-    """All P * P ordered pairs per operation, and one split of the pairs shared by both."""
+    """All P * P ordered pairs per operation, and one split of the pairs shared by all three."""
     a, b = torch.cartesian_prod(torch.arange(P), torch.arange(P)).unbind(1)
     equals = torch.full_like(a, EQUALS)
+    plus, new = (torch.stack([a, torch.full_like(a, op), b, equals], 1).cuda() for op in (PLUS, NEW))
     data = {
-        "add": (torch.stack([a, torch.full_like(a, PLUS), b, equals], 1).cuda(), ((a + b) % P).cuda()),
-        "sub": (torch.stack([a, torch.full_like(a, MINUS), b, equals], 1).cuda(), ((a - b) % P).cuda()),
+        "add": (plus, ((a + b) % P).cuda()),
+        "sub": (new, ((a - b) % P).cuda()),
+        "mul": (new, ((a * b) % P).cuda()),
     }
-    order = torch.randperm(P * P, generator=torch.Generator().manual_seed(SEED)).cuda()
+    order = torch.randperm(P * P, generator=torch.Generator().manual_seed(DATA_SEED)).cuda()
     n_train = int(0.8 * P * P)
     return data, {"train": order[:n_train], "test": order[n_train:]}
 
@@ -191,19 +203,19 @@ def train(name, model, op, max_steps, weight_decay, data, split, timeline):
         with timeline.phase(name, "eval", end, end):
             history.append({"step": end} | evaluate(model, data, split))
         if end % 500 == 0:
-            print(f"{name:10s} {end:5d}  {summary(history[-1])}", flush=True)
+            print(f"{name:12s} {end:5d}  {summary(history[-1])}", flush=True)
     assert optimizer.state[params[0]]["step"].item() == max_steps
     return history, grad_norms
 
 
-def build(start, condition, rank=None):
-    """The pretrained model with the parameters of one condition left trainable."""
+def build(start, condition, rank, seed):
+    """A model loaded from start, with the parameters of one condition left trainable."""
     model = Transformer().cuda()
     model.load_state_dict(start)
     if condition == "full":
         return model
     model.requires_grad_(False)
-    torch.manual_seed(SEED)
+    torch.manual_seed(seed)  # the initial A does not depend on the conditions run before
     for block in model.blocks:
         for name in LINEARS:
             linear = getattr(block, name)
@@ -212,6 +224,25 @@ def build(start, condition, rank=None):
             else:
                 setattr(block, name, LoRALinear(linear, rank))
     return model
+
+
+def cpu_copy(state):
+    return {k: v.detach().cpu().clone() for k, v in state.items()}
+
+
+@torch.no_grad()
+def plain_state(model, start):
+    """The state_dict of model as a plain Transformer: each LoRALinear becomes W + B A in fp32.
+
+    B A is computed in fp64 and rounded once, because the matmul precision set in main() lets fp32
+    products run in TF32.
+    """
+    lora = {name: m for name, m in model.named_modules() if isinstance(m, LoRALinear)}
+    if not lora:
+        return cpu_copy(model.state_dict())
+    merged = {f"{name}.weight": (m.base.weight.double() + m.B.double() @ m.A.double()).float()
+              for name, m in lora.items()}
+    return cpu_copy(start | merged)  # LoRA leaves every other parameter at its start value
 
 
 @torch.no_grad()
@@ -237,6 +268,7 @@ def truncate_dense(dense, start, data, split):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", type=Path, default=Path("."))
     parser.add_argument("--no-profile", action="store_true")
     args = parser.parse_args()
@@ -244,23 +276,25 @@ def main():
 
     torch.cuda.set_per_process_memory_fraction(MEMORY_FRACTION)
     torch.set_float32_matmul_precision("high")
-    torch.manual_seed(SEED)
+    torch.manual_seed(args.seed)
     timeline = Timeline(not args.no_profile)
     data, split = make_data()
     model = Transformer().cuda()
+    initial = {k: v.detach().clone() for k, v in model.state_dict().items()}
 
     results = {
+        "seed": args.seed,
         "config": {
-            "p": P, "layers": LAYERS, "d": D, "heads": HEADS, "ff": FF, "seed": SEED, "lr": LR,
-            "pretrain": PRETRAIN, "finetune": FINETUNE, "ranks": RANKS, "lora_std": LORA_STD,
-            "lora_scale": 1, "linears": LINEARS, "eval_every": BLOCK, "warmup_steps": WARMUP,
-            "memory_fraction": MEMORY_FRACTION, "profiled": timeline.enabled,
+            "p": P, "layers": LAYERS, "d": D, "heads": HEADS, "ff": FF, "data_seed": DATA_SEED,
+            "lr": LR, "pretrain": PRETRAIN, "finetune": FINETUNE, "ranks": RANKS,
+            "lora_std": LORA_STD, "lora_scale": 1, "linears": LINEARS, "eval_every": BLOCK,
+            "warmup_steps": WARMUP, "memory_fraction": MEMORY_FRACTION, "profiled": timeline.enabled,
         },
         "versions": {"torch": torch.__version__, "cuda": torch.version.cuda,
                      "gpu": torch.cuda.get_device_name()},
         "counts": {"train_pairs": len(split["train"]), "test_pairs": len(split["test"]),
                    "model_parameters": sum(p.numel() for p in model.parameters())},
-        "conditions": {},
+        "tasks": {},
     }
 
     def save():
@@ -270,32 +304,43 @@ def main():
 
     history, _ = train("pretrain", model, "add", PRETRAIN["steps"], PRETRAIN["weight_decay"],
                         data, split, timeline)
-    # The unused minus embedding only saw weight decay. Match the norm of plus.
+    # The unused NEW embedding only saw weight decay. Match the norm of plus.
     with torch.no_grad():
         tokens = model.tokens.weight
-        tokens[MINUS].mul_(tokens[PLUS].norm() / tokens[MINUS].norm())
+        tokens[NEW].mul_(tokens[PLUS].norm() / tokens[NEW].norm())
     start = {k: v.detach().clone() for k, v in model.state_dict().items()}
     results["pretrain"] = {"steps": history[-1]["step"], "history": history}
-    results["baseline"] = evaluate(model, data, split)
     save()
-    print(f"baseline after {history[-1]['step']} steps: {summary(results['baseline'])}", flush=True)
+    states = {"initial": cpu_copy(initial), "pretrain": cpu_copy(start)}
 
-    conditions = [("full", "full", None), ("dense", "dense", None)]
-    conditions += [(f"lora_r{r}", "lora", r) for r in RANKS]
-    for name, condition, rank in conditions:
-        model = build(start, condition, rank)
-        history, grad_norms = train(name, model, "sub", FINETUNE["steps"], FINETUNE["weight_decay"],
-                                    data, split, timeline)
-        result = {"trainable_parameters": sum(p.numel() for p in model.parameters() if p.requires_grad),
-                  "steps": history[-1]["step"], "history": history}
-        if rank == 4:
-            result["grad_norms"] = grad_norms
-        results["conditions"][name] = result
-        if condition == "dense":
-            with timeline.phase(name, "svd", result["steps"], result["steps"]):
-                results["dense_truncated"] = truncate_dense(model, start, data, split)
-        save()
+    conditions = [("full", start, "full", None), ("dense", start, "dense", None)]
+    conditions += [(f"lora_r{r}", start, "lora", r) for r in RANKS]
+    conditions += [("scratch", initial, "full", None)]
+    for task in TASKS:
+        task_data = {"add": data["add"], "new": data[task]}
+        baseline = evaluate(build(start, "full", None, args.seed), task_data, split)
+        task_results = {"baseline": baseline, "conditions": {}}
+        results["tasks"][task] = task_results
+        print(f"{task} baseline: {summary(baseline)}", flush=True)
 
+        for name, weights, condition, rank in conditions:
+            label = f"{task}_{name}"
+            model = build(weights, condition, rank, args.seed)
+            history, grad_norms = train(label, model, "new", FINETUNE["steps"], FINETUNE["weight_decay"],
+                                        task_data, split, timeline)
+            result = {"trainable_parameters": sum(p.numel() for p in model.parameters() if p.requires_grad),
+                      "steps": history[-1]["step"], "history": history}
+            if rank == 4:
+                result["grad_norms"] = grad_norms
+            task_results["conditions"][name] = result
+            if name in ("full", "lora_r4"):
+                states[label] = plain_state(model, weights)
+            if condition == "dense":
+                with timeline.phase(label, "svd", result["steps"], result["steps"]):
+                    task_results["dense_truncated"] = truncate_dense(model, start, task_data, split)
+            save()
+
+    torch.save(states, args.out / "states.pt")
     if timeline.enabled:
         timeline.save(args.out / "timing.json")
     print(f"done, peak allocated {results['gpu_peak_bytes']['allocated'] / 2**20:.0f} MiB", flush=True)
