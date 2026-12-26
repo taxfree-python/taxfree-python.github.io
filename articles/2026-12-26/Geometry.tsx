@@ -115,7 +115,7 @@ export function Spectrum() {
       </div>
       <div className={styles.stats}>
         <span>rank = {t === 0 ? 1 : 2}</span>
-        <span>上位 1 方向のエネルギー比　{Number((100 * share).toFixed(1))}%</span>
+        <span>横方向の割合　<Tex tex="9/(9+t^2)" /> ≈ {Number((100 * share).toFixed(1))}%</span>
       </div>
       <Slider name="第 2 特異値 t" min={0} max={3} value={t} onChange={setT} />
     </div>
