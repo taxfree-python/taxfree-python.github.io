@@ -84,6 +84,8 @@ def reversed_pairs(states):
             model.load_state_dict(states[key])
             correct = model(x).argmax(-1) == y % P
             scores[key] = {"seen": int(correct[seen].sum()), "unseen": int(correct[~seen].sum())}
+            if task == "mul":
+                scores[key]["unseen_correct_pairs"] = torch.stack([a, b], 1)[correct & ~seen].tolist()
     return scores
 
 

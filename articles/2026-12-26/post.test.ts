@@ -20,7 +20,7 @@ it('renders the derivations as display math without KaTeX errors', async () => {
   expect(contentHtml).not.toContain('katex-error');
 });
 
-it('keeps the number embeddings fixed under LoRA for each displayed seed', () => {
+it('keeps the number embeddings fixed under LoRA for each experimental seed', () => {
   expect(runs.map(run => run.seed)).toEqual([42, 43, 44]);
   for (const { layers } of runs) {
     const { panels } = layers[0]!;

@@ -1,6 +1,3 @@
-'use client';
-
-import { useState } from 'react';
 import { neutral } from '@/lib/tokens';
 import data from './pca.json';
 import { blue, orange } from './palette';
@@ -8,190 +5,119 @@ import styles from './Representation.module.css';
 
 type Panel = {
   /** PC1 and PC2 of b = 0..30. */
-  points: [number, number][];
+  points: number[][];
   /** Fraction of the variance that PC1 and PC2 capture together. */
   variance: number;
   /** Fourier fraction of k = 1..15. */
   power: number[];
-  movement: number;
 };
+type Shape = 'circle' | 'square' | 'triangle';
 
-/** The symbol in parentheses is the operator token in the input. */
-const stateLabels = {
-  initial: '学習前 (+)',
-  pretrain: '足し算を学習 (+)',
-  before: '追加学習前 (◇)',
-  sub_lora_r4: '引き算 LoRA (◇)',
-  mul_lora_r4: '掛け算 LoRA (◇)',
-  sub_full: '引き算 全更新 (◇)',
-  mul_full: '掛け算 全更新 (◇)',
-} as const;
-type State = keyof typeof stateLabels;
+const states = [
+  { key: 'before', label: '追加学習前', shape: 'circle', color: blue },
+  { key: 'sub_lora_r4', label: '引き算', shape: 'square', color: orange },
+  { key: 'mul_lora_r4', label: '掛け算', shape: 'triangle', color: orange },
+] as const;
+/** Seed 42, after the second layer. */
+const panels = data.find(({ seed }) => seed === 42)!.layers[2]!.panels;
 
-const comparisons: { from: State; to: State }[] = [
-  { from: 'initial', to: 'pretrain' },
-  { from: 'pretrain', to: 'before' },
-  { from: 'before', to: 'sub_lora_r4' },
-  { from: 'before', to: 'mul_lora_r4' },
-  { from: 'before', to: 'sub_full' },
-  { from: 'before', to: 'mul_full' },
-];
-const layerLabels = ['入力', '1 層目', '2 層目'];
-const seeds = data as { seed: number; layers: { panels: Record<State, Panel> }[] }[];
+const highlightedB = 5;
+const highlightedK = [7, 11, 15];
 
-type Shape = 'dot' | 'square';
-const colors: Record<Shape, string> = { dot: blue, square: orange };
+/** The scatter and the bars share one frame, so they line up both stacked and side by side. */
+const viewBox = '0 0 200 146';
+const frame = { left: 36, right: 190, top: 10, bottom: 122 };
+const center = { x: (frame.left + frame.right) / 2, y: (frame.top + frame.bottom) / 2 };
+/** Pixels per PCA unit, the same for both axes and all panels. */
+const scale = Math.min(...states.flatMap(({ key }) => panels[key].points.map(([x, y]) =>
+  Math.min((frame.right - center.x - 8) / Math.abs(x!), (center.y - frame.top - 8) / Math.abs(y!)))));
+const step = (frame.right - frame.left) / 15;
 
 const percent = (fraction: number) => `${(100 * fraction).toFixed(1)}%`;
 
-function Mark({ shape, x, y, r, selected = false }: {
-  shape: Shape; x: number; y: number; r: number; selected?: boolean;
-}) {
-  const paint = selected
-    ? { fill: neutral.ink, stroke: colors[shape], strokeWidth: 3 }
-    : { fill: colors[shape] };
-  return shape === 'dot'
-    ? <circle cx={x} cy={y} r={r} {...paint} />
-    : <rect x={x - r} y={y - r} width={2 * r} height={2 * r} {...paint} />;
+function Mark({ shape, x, y, color }: { shape: Shape; x: number; y: number; color: string }) {
+  if (shape === 'circle') return <circle cx={x} cy={y} r={2.8} fill={color} />;
+  if (shape === 'square') return <rect x={x - 2.5} y={y - 2.5} width={5} height={5} fill={color} />;
+  return <path d={`M${x} ${y - 3.6}l3.4 6h-6.8z`} fill={color} />;
 }
 
-/** `extent` is the largest absolute coordinate the plot has to hold; the origin is the centre. */
-function Scatter({ state, panel, shape, extent, b }: {
-  state: State; panel: Panel; shape: Shape; extent: number; b: number;
-}) {
-  const points = panel.points.map(([x, y]) => ({ x: 84 * x / extent, y: -84 * y / extent }));
-  const selected = points[b]!;
-  const inward = selected.x > 0 ? -1 : 1;
+const starPath = `M${Array.from({ length: 10 }, (_, i) => {
+  const radius = i % 2 === 0 ? 7 : 3;
+  const angle = Math.PI * i / 5;
+  return `${(radius * Math.sin(angle)).toFixed(2)} ${(-radius * Math.cos(angle)).toFixed(2)}`;
+}).join('L')}Z`;
+
+function Star({ x, y }: { x: number; y: number }) {
   return (
-    <div>
-      <div style={{ color: colors[shape] }}>{stateLabels[state]}</div>
-      <svg className={styles.scatter} viewBox="-100 -120 200 240" role="img"
-        aria-label={`${stateLabels[state]} の PCA。PC1 と PC2 で分散の ${percent(panel.variance)}`}>
-        <rect x={-96} y={-96} width={192} height={192} fill="none" stroke={neutral.line} />
-        <path d="M-96 0H96M0 96V-96" stroke={neutral.lineStrong} />
-        <text x={0} y={-103} textAnchor="middle" fill={neutral.muted}>PC2</text>
-        <text x={96} y={114} textAnchor="end" fill={neutral.muted}>PC1</text>
-        {points.map((point, i) => i !== b && (
-          <Mark key={i} shape={shape} x={point.x} y={point.y} r={3.2} />
-        ))}
-        <Mark shape={shape} x={selected.x} y={selected.y} r={6.5} selected />
-        <text x={selected.x + 13 * inward} y={selected.y + (selected.y > 0 ? -9 : 19)}
-          textAnchor={inward > 0 ? 'start' : 'end'} fill={neutral.ink}
-          stroke={neutral.bg} strokeWidth={4} paintOrder="stroke">b = {b}</text>
-      </svg>
-      <div className={styles.variance}>PC1 + PC2: {percent(panel.variance)}</div>
-    </div>
+    <path d={starPath} transform={`translate(${x} ${y})`} fill={neutral.ink}
+      stroke={neutral.bg} strokeWidth={1.5} paintOrder="stroke" />
   );
 }
 
-const plot = { left: 58, right: 474, top: 14, bottom: 184 };
-const step = (plot.right - plot.left) / 15;
-
-function Frequencies({ series }: { series: { state: State; panel: Panel; shape: Shape }[] }) {
-  const x = (k: number) => plot.left + (k - 0.5) * step;
-  const y = (fraction: number) => plot.bottom - fraction / 0.5 * (plot.bottom - plot.top);
+function Scatter({ label, panel, shape, color }: {
+  label: string; panel: Panel; shape: Shape; color: string;
+}) {
+  const points = panel.points.map(([x, y]) => ({ x: center.x + scale * x!, y: center.y - scale * y! }));
+  const highlighted = points[highlightedB]!;
   return (
-    <div>
-      <div className={styles.legend}>
-        <span>周波数ごとの割合</span>
-        {series.map(({ state, shape }) => (
-          <span key={shape} style={{ color: colors[shape] }}>
-            <svg viewBox="-6 -6 12 12" aria-hidden="true"><Mark shape={shape} x={0} y={0} r={4.5} /></svg>
-            {stateLabels[state]}
-          </span>
-        ))}
-      </div>
-      <svg className={styles.frequencies} viewBox="0 0 480 236" role="img"
-        aria-label={`周波数 k = 1 から 15 の割合。${series.map(({ state, panel }) => {
-          const top = Math.max(...panel.power);
-          return `${stateLabels[state]} の最大は k = ${panel.power.indexOf(top) + 1} の ${percent(top)}`;
-        }).join('、')}`}>
-        {[0, 0.25, 0.5].map(tick => (
-          <g key={tick}>
-            <path d={`M${plot.left} ${y(tick)}H${plot.right}`} stroke={tick === 0 ? neutral.lineStrong : neutral.line} />
-            <text x={plot.left - 8} y={y(tick)} textAnchor="end" dominantBaseline="central" fill={neutral.muted}>
-              {100 * tick}%
-            </text>
-          </g>
-        ))}
-        {Array.from({ length: 15 }, (_, i) => (
-          <text key={i} x={x(i + 1)} y={plot.bottom + 21} textAnchor="middle" fill={neutral.muted}>{i + 1}</text>
-        ))}
-        <text x={(plot.left + plot.right) / 2} y={230} textAnchor="middle" fill={neutral.muted}>k</text>
-        {series.map(({ panel, shape }) => panel.power.map((fraction, i) => {
-          const cx = x(i + 1) + (shape === 'dot' ? -5.5 : 5.5);
-          return (
-            <g key={`${shape}-${i}`}>
-              <path d={`M${cx} ${plot.bottom}V${y(fraction)}`} stroke={colors[shape]} strokeWidth={2} />
-              <Mark shape={shape} x={cx} y={y(fraction)} r={4.5} />
-            </g>
-          );
-        }))}
-      </svg>
-    </div>
+    <svg className={styles.scatter} viewBox={viewBox} role="img"
+      aria-label={`${label}の PCA。b = 0 から 30 の 31 点。PC1 と PC2 で分散の ${percent(panel.variance)}`}>
+      <rect x={frame.left} y={frame.top} width={frame.right - frame.left} height={frame.bottom - frame.top}
+        fill="none" stroke={neutral.lineStrong} />
+      <path d={`M${frame.left} ${center.y}H${frame.right}M${center.x} ${frame.top}V${frame.bottom}`}
+        stroke={neutral.line} />
+      <text x={center.x} y={frame.bottom + 17} textAnchor="middle" fill={neutral.muted}>PC1</text>
+      <text transform={`translate(${frame.left - 9} ${center.y}) rotate(-90)`} textAnchor="middle"
+        fill={neutral.muted}>PC2</text>
+      {points.map((point, b) => b !== highlightedB && (
+        <Mark key={b} shape={shape} x={point.x} y={point.y} color={color} />
+      ))}
+      <Star x={highlighted.x} y={highlighted.y} />
+    </svg>
+  );
+}
+
+function Frequencies({ label, panel, color }: { label: string; panel: Panel; color: string }) {
+  const x = (k: number) => frame.left + (k - 0.5) * step;
+  const height = (fraction: number) => fraction / 0.5 * (frame.bottom - frame.top);
+  return (
+    <svg className={styles.frequencies} viewBox={viewBox} role="img"
+      aria-label={`${label}の周波数ごとの割合。${highlightedK
+        .map(k => `k = ${k} は ${percent(panel.power[k - 1]!)}`).join('、')}`}>
+      {[0, 0.25, 0.5].map(tick => (
+        <g key={tick}>
+          <path d={`M${frame.left} ${frame.bottom - height(tick)}H${frame.right}`}
+            stroke={tick === 0 ? neutral.faint : neutral.line} />
+          <text x={frame.left - 4} y={frame.bottom - height(tick)} textAnchor="end" dominantBaseline="central"
+            fill={neutral.muted}>{100 * tick}%</text>
+        </g>
+      ))}
+      {panel.power.map((fraction, i) => (
+        <rect key={i} x={x(i + 1) - 3.5} y={frame.bottom - height(fraction)} width={7} height={height(fraction)}
+          fill={color} />
+      ))}
+      {highlightedK.map(k => (
+        <g key={k}>
+          <path d={`M${x(k)} ${frame.bottom}v5`} stroke={neutral.ink} strokeWidth={1.5} />
+          <text x={x(k)} y={frame.bottom + 18} textAnchor="middle" fill={neutral.ink}>{k}</text>
+        </g>
+      ))}
+      <text x={x(1)} y={frame.bottom + 18} textAnchor="middle" fill={neutral.muted}>k</text>
+    </svg>
   );
 }
 
 export function Representation() {
-  const [run, setRun] = useState(0);
-  const [layer, setLayer] = useState(2);
-  const [comparison, setComparison] = useState(2);
-  const [zoom, setZoom] = useState(false);
-  const [b, setB] = useState(5);
-  const { panels } = seeds[run]!.layers[layer]!;
-  const { from, to } = comparisons[comparison]!;
-  // Random initialization precedes weight decay and has a much wider range.
-  const extent = Math.max(...Object.entries(panels)
-    .filter(([key]) => key !== 'initial')
-    .flatMap(([, panel]) => panel.points.flat().map(Math.abs)));
-  const leftExtent = from === 'initial' ? Math.max(...panels.initial.points.flat().map(Math.abs)) : extent;
   return (
     <div className={`article-figure ${styles.figure}`} data-block="representation">
-      <div className={styles.selects}>
-        <label>
-          seed
-          <select value={run} onChange={event => setRun(Number(event.currentTarget.value))}>
-            {seeds.map(({ seed }, i) => <option key={seed} value={i}>{seed}</option>)}
-          </select>
-        </label>
-        <label>
-          層
-          <select value={layer} onChange={event => setLayer(Number(event.currentTarget.value))}>
-            {layerLabels.map((label, i) => <option key={label} value={i}>{label}</option>)}
-          </select>
-        </label>
-        <label>
-          比較
-          <select value={comparison} onChange={event => setComparison(Number(event.currentTarget.value))}>
-            {comparisons.map((pair, i) => (
-              <option key={`${pair.from}-${pair.to}`} value={i}>
-                {['足し算の学習前後', '演算記号の変更', '引き算 LoRA (rank 4)', '掛け算 LoRA (rank 4)', '引き算 全更新', '掛け算 全更新'][i]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {from === 'initial' && (
-        <label>
-          <input type="checkbox" checked={zoom} onChange={event => setZoom(event.currentTarget.checked)} />
-          右図だけ拡大 (×{(leftExtent / extent).toFixed(1)})
-        </label>
-      )}
-      <div className={styles.pair}>
-        <Scatter state={from} panel={panels[from]} shape="dot" extent={leftExtent} b={b} />
-        <Scatter state={to} panel={panels[to]} shape="square" extent={zoom ? extent : leftExtent} b={b} />
-      </div>
-      <label className={styles.slider}>
-        <span>b = {b}</span>
-        0
-        <input type="range" min={0} max={30} step={1} value={b} aria-label="b"
-          onChange={event => setB(event.currentTarget.valueAsNumber)} />
-        30
-      </label>
-      <Frequencies series={[
-        { state: from, panel: panels[from], shape: 'dot' },
-        { state: to, panel: panels[to], shape: 'square' },
-      ]} />
+      {states.map(({ key, label, shape, color }) => (
+        <div key={key} className={styles.panel}>
+          <div className={styles.label}>{label}</div>
+          <Scatter label={label} panel={panels[key]} shape={shape} color={color} />
+          <div className={styles.variance}>2 軸で分散の {percent(panels[key].variance)}</div>
+          <Frequencies label={label} panel={panels[key]} color={color} />
+        </div>
+      ))}
     </div>
   );
 }

@@ -1,5 +1,8 @@
 .figure {
-  max-width: 640px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 680px;
   margin: 24px auto;
   padding: 12px 0;
   color: var(--color-neutral-ink);
@@ -10,115 +13,61 @@
   text-align: center;
 }
 
-.selects,
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px 20px;
-}
-
-.selects {
-  margin-bottom: 18px;
-}
-
-.selects label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.panel {
   min-width: 0;
-  max-width: 100%;
-  white-space: nowrap;
 }
 
-.selects select {
-  min-width: 0;
-  max-width: 100%;
-  height: 36px;
-  padding: 0 8px;
-  border: 1px solid var(--color-neutral-line-strong);
-  border-radius: 4px;
-  background: var(--color-neutral-surface);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: end;
-  gap: 12px;
-}
-
-.figure .scatter,
-.figure .frequencies {
+.scatter,
+.frequencies {
   display: block;
   width: 100%;
   height: auto;
-  margin: 6px auto 0;
   font-family: inherit;
-}
-
-.figure .scatter {
-  max-width: 300px;
   font-size: 11px;
 }
 
-.figure .frequencies {
-  max-width: 560px;
-  font-size: 12px;
+.label {
+  margin-bottom: 4px;
 }
 
 .variance {
+  margin-bottom: 14px;
   color: var(--color-neutral-muted);
   font-size: 12px;
 }
 
-.slider {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin: 14px auto 20px;
-  color: var(--color-neutral-muted);
-  font-size: 12px;
-}
-
-.slider > span {
-  min-width: 4em;
-  color: var(--color-neutral-ink);
-  font-size: 14px;
-}
-
-.slider input {
-  flex: 0 1 280px;
-  min-width: 0;
-  height: 36px;
-  margin: 0;
-  accent-color: #88afbc;
-  cursor: pointer;
-}
-
-.legend > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* The article page stretches every figure svg to full width; the legend marks stay small. */
-.figure .legend svg {
-  flex: none;
-  width: 12px !important;
-  height: 12px !important;
-}
-
+/* One row per state: PCA on the left, frequencies on the right. */
 @media (max-width: 600px) {
-  .figure { font-size: 13px; }
-  .figure .scatter { font-size: 15px; }
-}
+  .figure {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
 
-@media (max-width: 480px) {
-  .figure .frequencies { font-size: 18px; }
+  .panel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 8px;
+  }
+
+  .label {
+    grid-column: 1 / -1;
+  }
+
+  .scatter {
+    grid-area: 2 / 1;
+  }
+
+  .frequencies {
+    grid-area: 2 / 2;
+  }
+
+  .variance {
+    grid-area: 3 / 1;
+    margin-bottom: 0;
+  }
+
+  .scatter,
+  .frequencies {
+    font-size: 13px;
+  }
 }
