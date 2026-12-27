@@ -1,123 +1,120 @@
 import { neutral } from '@/lib/tokens';
-import data from './pca.json';
+import reference from '@/public/lora/reference.json';
 import { blue, orange } from './palette';
 import styles from './Representation.module.css';
 
-type Panel = {
-  /** PC1 and PC2 of b = 0..30. */
-  points: number[][];
-  /** Fraction of the variance that PC1 and PC2 capture together. */
-  variance: number;
-  /** Fourier fraction of k = 1..15. */
-  power: number[];
-};
-type Shape = 'circle' | 'square' | 'triangle';
+/** Accuracies are fractions of 1. */
+type Row = { step: number; train: number; test: number };
+type Run = { seed: number; history: Row[] };
+type Split = 'train' | 'test';
 
-const states = [
-  { key: 'before', label: '追加学習前', shape: 'circle', color: blue },
-  { key: 'sub_lora_r4', label: '引き算', shape: 'square', color: orange },
-  { key: 'mul_lora_r4', label: '掛け算', shape: 'triangle', color: orange },
+const runs: Run[] = reference;
+const series = [
+  { split: 'train', label: '訓練', color: blue, dash: undefined },
+  { split: 'test', label: 'テスト', color: orange, dash: '5 3' },
 ] as const;
-/** Seed 42, after the second layer. */
-const panels = data.find(({ seed }) => seed === 42)!.layers[2]!.panels;
 
-const highlightedB = 5;
-const highlightedK = [1, 7, 11, 15];
+const threshold = 0.99;
+const frame = { left: 38, right: 208, top: 10, bottom: 122 };
+/** Minimum distance in pixels between two marks on one curve. */
+const markGap = 22;
 
-/** The scatter and the bars share one frame, so they line up both stacked and side by side. */
-const viewBox = '0 0 200 146';
-const frame = { left: 36, right: 190, top: 10, bottom: 122 };
-const center = { x: (frame.left + frame.right) / 2, y: (frame.top + frame.bottom) / 2 };
-/** Pixels per PCA unit, the same for both axes and all panels. */
-const scale = Math.min(...states.flatMap(({ key }) => panels[key].points.map(([x, y]) =>
-  Math.min((frame.right - center.x - 8) / Math.abs(x!), (center.y - frame.top - 8) / Math.abs(y!)))));
-const step = (frame.right - frame.left) / 15;
+/** All panels share both axes, so end points compare directly across seeds. */
+const maxStep = Math.max(...runs.flatMap(({ history }) => history.map(({ step }) => step)));
+const x = (step: number) => frame.left + step / maxStep * (frame.right - frame.left);
+const y = (accuracy: number) => frame.bottom - accuracy * (frame.bottom - frame.top);
 
-const percent = (fraction: number) => `${(100 * fraction).toFixed(1)}%`;
+/** The smallest 1, 2 or 5 times a power of ten that divides the axis into at most five intervals. */
+const magnitude = 10 ** Math.floor(Math.log10(maxStep / 5));
+const tickStep = [1, 2, 5, 10].map(factor => factor * magnitude).find(size => maxStep / size <= 5)!;
+const stepTicks = Array.from({ length: Math.floor(maxStep / tickStep) + 1 }, (_, i) => i * tickStep);
 
-function Mark({ shape, x, y, color }: { shape: Shape; x: number; y: number; color: string }) {
-  if (shape === 'circle') return <circle cx={x} cy={y} r={2.8} fill={color} />;
-  if (shape === 'square') return <rect x={x - 2.5} y={y - 2.5} width={5} height={5} fill={color} />;
-  return <path d={`M${x} ${y - 3.6}l3.4 6h-6.8z`} fill={color} />;
+const percent = (accuracy: number) => `${(100 * accuracy).toFixed(1)}%`;
+
+/** Logged rows to mark, at least markGap apart, counted back from `offset` pixels before the end. */
+function markedRows(rows: Row[], offset: number) {
+  let limit = x(rows.at(-1)!.step) - offset;
+  return rows.toReversed().filter(({ step }) => {
+    if (x(step) > limit) return false;
+    limit = x(step) - markGap;
+    return true;
+  });
 }
 
-const starPath = `M${Array.from({ length: 10 }, (_, i) => {
-  const radius = i % 2 === 0 ? 7 : 3;
-  const angle = Math.PI * i / 5;
-  return `${(radius * Math.sin(angle)).toFixed(2)} ${(-radius * Math.cos(angle)).toFixed(2)}`;
-}).join('L')}Z`;
-
-function Star({ x, y }: { x: number; y: number }) {
-  return (
-    <path d={starPath} transform={`translate(${x} ${y})`} fill={neutral.ink}
-      stroke={neutral.bg} strokeWidth={1.5} paintOrder="stroke" />
-  );
+function Mark({ split, cx, cy, color }: { split: Split; cx: number; cy: number; color: string }) {
+  if (split === 'train') return <circle cx={cx} cy={cy} r={2.8} fill={color} />;
+  return <rect x={cx - 2.6} y={cy - 2.6} width={5.2} height={5.2} fill={color} />;
 }
 
-function Scatter({ label, panel, shape, color }: {
-  label: string; panel: Panel; shape: Shape; color: string;
-}) {
-  const points = panel.points.map(([x, y]) => ({ x: center.x + scale * x!, y: center.y - scale * y! }));
-  const highlighted = points[highlightedB]!;
+function Curves({ seed, rows }: { seed: number; rows: Row[] }) {
+  const end = rows.at(-1)!;
   return (
-    <svg className={styles.scatter} viewBox={viewBox} role="img"
-      aria-label={`${label}の PCA。b = 0 から 30 の 31 点。PC1 と PC2 で分散の ${percent(panel.variance)}`}>
-      <rect x={frame.left} y={frame.top} width={frame.right - frame.left} height={frame.bottom - frame.top}
-        fill="none" stroke={neutral.lineStrong} />
-      <path d={`M${frame.left} ${center.y}H${frame.right}M${center.x} ${frame.top}V${frame.bottom}`}
-        stroke={neutral.line} />
-      <text x={center.x} y={frame.bottom + 17} textAnchor="middle" fill={neutral.muted}>PC1</text>
-      <text transform={`translate(${frame.left - 9} ${center.y}) rotate(-90)`} textAnchor="middle"
-        fill={neutral.muted}>PC2</text>
-      {points.map((point, b) => b !== highlightedB && (
-        <Mark key={b} shape={shape} x={point.x} y={point.y} color={color} />
-      ))}
-      <Star x={highlighted.x} y={highlighted.y} />
-    </svg>
-  );
-}
-
-function Frequencies({ label, panel, color }: { label: string; panel: Panel; color: string }) {
-  const x = (k: number) => frame.left + (k - 0.5) * step;
-  const height = (fraction: number) => fraction / 0.5 * (frame.bottom - frame.top);
-  return (
-    <svg className={styles.frequencies} viewBox={viewBox} role="img"
-      aria-label={`${label}の周波数ごとの割合。${highlightedK
-        .map(k => `k = ${k} は ${percent(panel.power[k - 1]!)}`).join('、')}`}>
-      {[0, 0.25, 0.5].map(tick => (
+    <svg className={styles.plot} viewBox="0 0 220 160" role="img"
+      aria-label={`seed ${seed} の学習曲線。${end.step.toLocaleString('en-US')} ステップで訓練正解率は ${percent(end.train)}、テスト正解率は ${percent(end.test)}`}>
+      {[0, 0.5, 1].map(tick => (
         <g key={tick}>
-          <path d={`M${frame.left} ${frame.bottom - height(tick)}H${frame.right}`}
-            stroke={tick === 0 ? neutral.faint : neutral.line} />
-          <text x={frame.left - 4} y={frame.bottom - height(tick)} textAnchor="end" dominantBaseline="central"
+          <path d={`M${frame.left} ${y(tick)}H${frame.right}`} stroke={tick === 0 ? neutral.faint : neutral.line} />
+          <text x={frame.left - 6} y={y(tick)} textAnchor="end" dominantBaseline="central"
             fill={neutral.muted}>{100 * tick}%</text>
         </g>
       ))}
-      {panel.power.map((fraction, i) => (
-        <rect key={i} x={x(i + 1) - 3.5} y={frame.bottom - height(fraction)} width={7} height={height(fraction)}
-          fill={color} />
-      ))}
-      {highlightedK.map(k => (
-        <g key={k}>
-          <path d={`M${x(k)} ${frame.bottom}v5`} stroke={neutral.ink} strokeWidth={1.5} />
-          <text x={x(k)} y={frame.bottom + 18} textAnchor="middle" fill={neutral.ink}>{k}</text>
+      {stepTicks.map(tick => (
+        <g key={tick}>
+          <path d={`M${x(tick)} ${frame.bottom}v4`} stroke={neutral.faint} />
+          <text x={x(tick)} y={frame.bottom + 16} textAnchor="middle" fill={neutral.muted}>{tick / 1000}</text>
         </g>
       ))}
-      <text x={frame.left - 9} y={frame.bottom + 18} textAnchor="end" fill={neutral.muted}>k</text>
+      <text x={(frame.left + frame.right) / 2} y={frame.bottom + 33} textAnchor="middle"
+        fill={neutral.muted}>ステップ数 (千)</text>
+      {series.map(({ split, color, dash }) => (
+        <g key={split}>
+          <polyline fill="none" stroke={color} strokeWidth={1.6} strokeLinejoin="round" strokeDasharray={dash}
+            points={rows.map(row => `${x(row.step).toFixed(2)},${y(row[split]).toFixed(2)}`).join(' ')} />
+          {/* The curves meet at the end, so the training marks sit between the test marks. */}
+          {markedRows(rows, split === 'train' ? markGap / 2 : 0).map(row => (
+            <Mark key={row.step} split={split} cx={x(row.step)} cy={y(row[split])} color={color} />
+          ))}
+        </g>
+      ))}
     </svg>
   );
 }
 
+function Legend() {
+  return (
+    <div className={styles.legend}>
+      {series.map(({ split, label, color, dash }) => (
+        <span key={split} className={styles.entry}>
+          <span className={styles.swatch}>
+            <svg viewBox="0 0 32 12" aria-hidden="true">
+              <path d="M0 6H32" stroke={color} strokeWidth={1.6} strokeDasharray={dash} />
+              <Mark split={split} cx={16} cy={6} color={color} />
+            </svg>
+          </span>
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Modular multiplication, one panel per seed, drawn up to the first test accuracy of 99%. */
 export function Representation() {
   return (
     <div className={`article-figure ${styles.figure}`} data-block="representation">
-      {states.map(({ key, label, shape, color }) => (
-        <div key={key} className={styles.panel}>
-          <div className={styles.label}>{label}</div>
-          <Scatter label={label} panel={panels[key]} shape={shape} color={color} />
-          <div className={styles.variance}>2 軸で分散の {percent(panels[key].variance)}</div>
-          <Frequencies label={label} panel={panels[key]} color={color} />
-        </div>
-      ))}
+      <Legend />
+      <div className={styles.panels}>
+        {runs.map(({ seed, history }) => {
+          const rows = history.slice(0, history.findIndex(({ test }) => test >= threshold) + 1);
+          return (
+            <div key={seed} className={styles.panel}>
+              <div>seed {seed}</div>
+              <div className={styles.end}>{rows.at(-1)!.step.toLocaleString('en-US')} ステップで 99% 到達</div>
+              <Curves seed={seed} rows={rows} />
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

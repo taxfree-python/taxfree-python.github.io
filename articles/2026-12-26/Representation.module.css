@@ -1,7 +1,4 @@
 .figure {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
   max-width: 680px;
   margin: 24px auto;
   padding: 12px 0;
@@ -13,12 +10,41 @@
   text-align: center;
 }
 
+.legend {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+  margin-bottom: 16px;
+}
+
+.entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The article stylesheet makes every figure svg fill its parent, so the size is set here. */
+.swatch {
+  width: 32px;
+}
+
+.panels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 12px;
+}
+
 .panel {
   min-width: 0;
 }
 
-.scatter,
-.frequencies {
+.end {
+  margin-bottom: 4px;
+  color: var(--color-neutral-muted);
+  font-size: 12px;
+}
+
+.plot {
   display: block;
   width: 100%;
   height: auto;
@@ -26,48 +52,21 @@
   font-size: 11px;
 }
 
-.label {
-  margin-bottom: 4px;
+/* Three columns would shrink the tick labels below a readable size. */
+@media (max-width: 720px) {
+  .panels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.variance {
-  margin-bottom: 14px;
-  color: var(--color-neutral-muted);
-  font-size: 12px;
-}
-
-/* One row per state: PCA on the left, frequencies on the right. */
-@media (max-width: 600px) {
-  .figure {
+@media (max-width: 520px) {
+  .panels {
     grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
   }
 
   .panel {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 8px;
-  }
-
-  .label {
-    grid-column: 1 / -1;
-  }
-
-  .scatter {
-    grid-area: 2 / 1;
-  }
-
-  .frequencies {
-    grid-area: 2 / 2;
-  }
-
-  .variance {
-    grid-area: 3 / 1;
-    margin-bottom: 0;
-  }
-
-  .scatter,
-  .frequencies {
-    font-size: 13px;
+    width: 100%;
+    max-width: 340px;
+    margin: 0 auto;
   }
 }

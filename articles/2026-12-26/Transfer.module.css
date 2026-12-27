@@ -1,0 +1,66 @@
+.figure {
+  max-width: 500px;
+  margin: 24px auto;
+  padding: 12px 0;
+  color: var(--color-neutral-ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.legend {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+  margin-bottom: 12px;
+}
+
+.entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The article stylesheet makes every figure svg fill its parent, so the size is set here. */
+.swatch {
+  width: 32px;
+}
+
+.panels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+
+/* Centres the heading over the plot area, which starts to the right of the tick labels. */
+.task {
+  padding-left: 19%;
+}
+
+.method {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  color: var(--color-neutral-muted);
+  font-size: 13px;
+}
+
+.plot {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: inherit;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Font sizes in the plot scale with the panel, so narrow panels need a larger one. */
+@media (max-width: 520px) {
+  .panels {
+    column-gap: 4px;
+  }
+
+  .plot {
+    font-size: 12.5px;
+  }
+}

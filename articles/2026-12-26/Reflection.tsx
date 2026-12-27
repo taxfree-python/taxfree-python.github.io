@@ -6,7 +6,7 @@ import { blue, orange } from './palette';
 import { Tex } from '../2026-09-26/TeX';
 import styles from './Geometry.module.css';
 
-const p = 31;
+const p = 97;
 const radius = 84;
 
 /** Two decimals; adding 0 turns a rounded -0 into 0. */
@@ -31,7 +31,7 @@ function Circle({ b, reflected = false }: { b: number; reflected?: boolean }) {
           fill="none" stroke={neutral.faint} />
         <circle r={radius} fill="none" stroke={neutral.lineStrong} />
         {Array.from({ length: p }, (_, i) => (
-          <circle key={i} cx={radius} r={2.2} fill={neutral.faint} transform={`rotate(${360 * i / p})`} />
+          <circle key={i} cx={radius} r={1.45} fill={neutral.faint} transform={`rotate(${360 * i / p})`} />
         ))}
         <path d={`M0 0H${x}`} stroke={neutral.ink} strokeWidth={4} />
         <path d={`M0 ${y}H${x}V0`} fill="none" stroke={color} strokeWidth={1.6} strokeDasharray="4 4" />
@@ -54,7 +54,7 @@ function Circle({ b, reflected = false }: { b: number; reflected?: boolean }) {
 }
 
 export function Reflection() {
-  const [b, setB] = useState(5);
+  const [b, setB] = useState(8);
   return (
     <div className={`article-figure ${styles.figure}`} data-block="reflection">
       <div className={styles.pair}>
