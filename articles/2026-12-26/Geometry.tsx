@@ -1,123 +1,103 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { neutral } from '@/lib/tokens';
 import { blue, orange } from './palette';
 import { Tex } from '../2026-09-26/TeX';
 import styles from './Geometry.module.css';
 
-function Plane({ label, unit, children }: { label: string; unit: number; children: ReactNode }) {
-  const ticks = Array.from({ length: Math.floor(106 / unit) }, (_, i) => (i + 1) * unit);
+function UpdateMatrix({ diagonal }: { diagonal: boolean }) {
+  const count = diagonal ? '32' : '1,024';
+  const id = diagonal ? 'diagonal-grid' : 'dense-grid';
   return (
-    <svg viewBox="-130 -115 260 230" role="img" aria-label={label}>
-      <g stroke={neutral.line}>
-        {ticks.flatMap(d => [-d, d]).map(d => (
-          <path key={d} d={`M${d} -106v212 M-118 ${d}h236`} />
+    <div>
+      <Tex tex={diagonal ? '\\Delta W=zI_{32}' : '\\Delta W=z\\mathbf{1}\\mathbf{1}^\\top'} />
+      <svg viewBox="0 0 256 256" role="img" aria-label={diagonal ? '対角成分だけが変わる' : '全成分が変わる'}>
+        <defs>
+          <pattern id={id} width="8" height="8" patternUnits="userSpaceOnUse">
+            <rect width="6.5" height="6.5" fill={diagonal ? neutral.lineStrong : blue} />
+          </pattern>
+        </defs>
+        <rect width="256" height="256" fill={`url(#${id})`} />
+        {diagonal && Array.from({ length: 32 }, (_, i) => (
+          <rect key={i} x={8 * i} y={8 * i} width="6.5" height="6.5" fill={blue} />
         ))}
-      </g>
-      <path d="M-118 0H118m-5 -3 5 3-5 3 M0 106V-106m-3 5 3-5 3 5"
-        fill="none" stroke={neutral.faint} />
-      {children}
-    </svg>
-  );
-}
-
-function Vector({ x, y, color }: { x: number; y: number; color: string }) {
-  const angle = Math.atan2(y, x) * 180 / Math.PI;
-  return (
-    <g stroke={color} strokeWidth={2.5} strokeLinecap="round" fill="none">
-      <line x2={x} y2={y} />
-      <path transform={`translate(${x} ${y}) rotate(${angle})`} d="M-9 -4 0 0-9 4" />
-    </g>
-  );
-}
-
-function Slider({ name, min, max, value, onChange }: {
-  name: string; min: number; max: number; value: number; onChange: (value: number) => void;
-}) {
-  return (
-    <label className={styles.control}>
-      <span>{name} = {value.toFixed(1)}</span>
-      <span className={styles.track}>
-        {min}
-        <input type="range" min={min} max={max} step={0.1} value={value}
-          aria-label={name} onChange={event => onChange(event.currentTarget.valueAsNumber)} />
-        {max}
-      </span>
-    </label>
-  );
-}
-
-export function ReadWrite() {
-  const [t, setT] = useState(1);
-  const u = 46;
-  const y = -u * t;
-  return (
-    <div className={`article-figure ${styles.figure}`} data-block="read-write">
-      <div className={styles.pair}>
-        <div>
-          <span style={{ color: blue }}><Tex tex={`x = (1, ${t.toFixed(1)})^\\top`} /></span>
-          <Plane unit={u} label="入力 x を a の方向に射影すると (1, 0)">
-            <path d={`M${u} ${y}V0`} stroke={blue} strokeDasharray="4 4" strokeWidth={1.6} />
-            <path d={`M0 0H${u}`} stroke={neutral.ink} strokeWidth={4} />
-            <Vector x={u} y={y} color={blue} />
-            <rect x={u - 5} y={-5} width={10} height={10} fill={neutral.ink} />
-            <circle cx={u} cy={y} r={3.5} fill={blue} />
-            <text x={u + 13} y={y + (t >= 0 ? -2 : 13)} fill={blue}>x</text>
-            <text x={u + 13} y={t >= 0 ? 22 : -12} fill={neutral.ink}>a</text>
-          </Plane>
-          <Tex tex="a^\top x = 1" />
-        </div>
-        <span className={styles.arrow} aria-hidden="true">→</span>
-        <div>
-          <span style={{ color: orange }}><Tex tex="b = (2, 1)^\top" /></span>
-          <Plane unit={u} label="出力は常に b = (2, 1)">
-            <path d={`M${2 * u} 0V${-u}H0`} fill="none" stroke={orange} strokeDasharray="4 4" />
-            <Vector x={2 * u} y={-u} color={orange} />
-            <text x={2 * u - 4} y={-u - 12} fill={orange}>b</text>
-          </Plane>
-          <Tex tex="ba^\top x = (2, 1)^\top" />
-        </div>
-      </div>
-      <Slider name="x₂" min={-2} max={2} value={t} onChange={setT} />
+      </svg>
+      <div>変わる重み：{count} 個</div>
+      <div>rank = {diagonal ? 32 : 1}</div>
     </div>
   );
 }
 
-function Oval({ a, b }: { a: number; b: number }) {
-  const u = 31;
+export function WeightUpdates() {
   return (
-    <Plane unit={u} label={`横の半径 ${a}、縦の半径 ${b}`}>
-      <ellipse rx={a * u} ry={b * u} fill={blue} fillOpacity={0.09} stroke={neutral.inkDark} strokeWidth={1.6} />
-      <path d={`M${-a * u} 0H${a * u}`} stroke={blue} strokeWidth={3} />
-      <circle cx={a * u} r={5} fill={blue} />
-      <path d={`M0 ${b * u}V${-b * u}`} stroke={orange} strokeWidth={3} strokeDasharray="6 4" />
-      <rect x={-5} y={-b * u - 5} width={10} height={10} fill={orange} />
-    </Plane>
+    <div className={`article-figure ${styles.figure}`} data-block="weight-updates">
+      <div>学習する係数はどちらも <Tex tex="z" /> の 1 個 (<Tex tex="z\ne 0" />)</div>
+      <div className={`${styles.planes} ${styles.updates}`}>
+        <UpdateMatrix diagonal />
+        <UpdateMatrix diagonal={false} />
+      </div>
+    </div>
   );
 }
 
-export function Spectrum() {
-  const [t, setT] = useState(2);
-  const share = 9 / (9 + t * t);
+function MatrixGrid({ rows, cols, color }: {
+  rows: number; cols: number; color: (row: number, col: number) => string;
+}) {
   return (
-    <div className={`article-figure ${styles.figure}`} data-block="spectrum">
-      <div className={styles.pair}>
-        <div>
-          単位円
-          <Oval a={1} b={1} />
-        </div>
-        <span className={styles.arrow} aria-hidden="true">→</span>
-        <div>
-          <Tex tex={`\\operatorname{diag}(3, ${t.toFixed(1)})`} />
-          <Oval a={3} b={t} />
-        </div>
+    <g transform={`translate(${-cols * 5} ${-rows * 5})`}>
+      {Array.from({ length: rows * cols }, (_, i) => {
+        const row = Math.floor(i / cols);
+        const col = i % cols;
+        return <rect key={i} x={col * 10} y={row * 10} width="8.5" height="8.5"
+          fill={color(row, col)} />;
+      })}
+    </g>
+  );
+}
+
+export function LoRAFactors() {
+  const [r, setR] = useState(3);
+  return (
+    <div className={`article-figure ${styles.figure}`} data-block="lora-factors">
+      <label className={styles.control}>
+        <Tex tex={`r=${r}`} />
+        <span className={styles.track}>
+          1
+          <input type="range" min={1} max={6} value={r} aria-label="LoRA の r"
+            onChange={event => setR(event.currentTarget.valueAsNumber)} />
+          6
+        </span>
+      </label>
+      <div className={styles.factorLabels}>
+        <span><Tex tex="B" /><br />12 × {r}</span>
+        <span><Tex tex="A" /><br />{r} × 16</span>
+        <span><Tex tex="\Delta W" /><br />12 × 16</span>
       </div>
-      <div className={styles.stats}>
-        <span>rank = {t === 0 ? 1 : 2}</span>
-        <span>横方向の割合　<Tex tex="9/(9+t^2)" /> ≈ {Number((100 * share).toFixed(1))}%</span>
+      <svg className={styles.product} viewBox="0 -62 460 124" role="img"
+        aria-label={`差分の先頭 ${r} 行と先頭 ${r} 列は濃いオレンジ、重なる ${r * r} 個は白枠。残りの ${(12 - r) * (16 - r)} 個は薄いオレンジで、濃い部分の値に応じて変わる。`}>
+        <g transform="translate(40 0)"><MatrixGrid rows={12} cols={r} color={() => blue} /></g>
+        <g transform="translate(190 0)"><MatrixGrid rows={r} cols={16} color={() => blue} /></g>
+        <g transform="translate(380 0)">
+          <MatrixGrid rows={12} cols={16}
+            color={(row, col) => row < r || col < r ? orange : `${orange}88`} />
+          <rect x="-80" y="-60" width={10 * r - 1.5} height={10 * r - 1.5}
+            fill="none" stroke={neutral.text} strokeWidth="2" />
+        </g>
+        <g fill="currentColor" fontSize="24" textAnchor="middle">
+          <text x="90" y="7">×</text>
+          <text x="285" y="7">=</text>
+        </g>
+      </svg>
+      <div className={styles.factorLabels}>
+        <span style={{ color: blue }}>{12 * r} 個</span>
+        <span style={{ color: blue }}>{16 * r} 個</span>
+        <span>192 個 (rank ≤ {r})</span>
       </div>
-      <Slider name="第 2 特異値 t" min={0} max={3} value={t} onChange={setT} />
+      <div className={styles.stats} aria-live="polite">
+        <span style={{ color: blue }}>学習するパラメータ数：{28 * r}</span>
+        <span style={{ color: orange }}>rank {r} の差分の自由度：{r * (28 - r)}</span>
+      </div>
     </div>
   );
 }

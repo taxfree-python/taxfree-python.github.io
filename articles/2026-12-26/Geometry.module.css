@@ -10,24 +10,70 @@
   text-align: center;
 }
 
-.pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
+.plot { container-type: inline-size; }
+.viewport { overflow-x: auto; }
+.viewport img { display: block; }
+.plot button { display: none; }
+@container (max-width: 760px) {
+  .large { width: 760px; }
+  .plot button {
+    display: block;
+    margin: 4px auto 0;
+    padding: 10px;
+    background: transparent;
+    border: 0;
+    color: var(--color-neutral-muted);
+    font: inherit;
+    font-size: 13px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
 }
 
-.pair svg {
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 24px 12px;
+}
+.search > div {
+  flex: 1 1 240px;
+  max-width: 314px;
+}
+.search svg {
   display: block;
   width: 100%;
-  height: auto;
-  margin: 8px 0;
-  font: italic 18px Georgia, serif;
+  margin: 6px auto;
+  font: italic 22px Georgia, serif;
+  fill: currentColor;
 }
 
-.arrow {
-  color: var(--color-neutral-muted);
-  font-size: 22px;
+.planes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  line-height: 1.9;
 }
+.planes svg {
+  display: block;
+  width: 100%;
+  margin: 6px auto;
+  font: italic 19px Georgia, serif;
+  fill: currentColor;
+}
+
+.updates { margin-top: 14px; }
+.updates svg { max-width: 256px; }
+
+.factorLabels {
+  display: grid;
+  grid-template-columns: 8fr 3fr 16fr 3fr 16fr;
+  margin: 12px 0;
+}
+.factorLabels > :nth-child(2) { grid-column: 3; }
+.factorLabels > :nth-child(3) { grid-column: 5; }
+.product { display: block; width: 100%; }
 
 .stats,
 .control,
@@ -41,8 +87,6 @@
 
 .control {
   margin: 18px auto 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-neutral-line);
 }
 
 .control > span:first-child {
@@ -68,7 +112,5 @@
 
 @media (max-width: 600px) {
   .figure { font-size: 13px; }
-  .pair svg { font-size: 22px; }
-  .arrow { font-size: 17px; }
   .stats, .control { column-gap: 14px; }
 }

@@ -1,1 +1,2 @@
-export const blockNames = ['read', 'spectrum', 'search', 'overlap', 'reflection'] as const;
+export const blockNames = ['search', 'read', 'factors', 'reflection',
+  'curves', 'reuse', 'transfer', 'readout', 'compression', 'fraction'] as const;

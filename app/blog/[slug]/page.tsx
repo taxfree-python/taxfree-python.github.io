@@ -192,6 +192,8 @@ export default async function BlogPost({ params }: PageProps) {
             '& .article-table': {
               overflowX: 'auto',
             },
+            '& p.article-caption:has(+ .article-table)': { mb: 1 },
+            '& p.article-caption + .article-table table': { mt: 0 },
             '& table': {
               width: '100%',
               borderCollapse: 'collapse',
@@ -210,6 +212,7 @@ export default async function BlogPost({ params }: PageProps) {
             },
             // Respect markdown column alignment (`:---:`/`---:`), which survives as the `align` attribute
             '& th[align="center"], & td[align="center"]': { textAlign: 'center' },
+            '& table:has(th[colspan]) [align="center"]': { px: { xs: 0.5, sm: 2 } },
             '& th[align="right"], & td[align="right"]': { textAlign: 'right' },
             '& th': {
               color: 'text.primary',
