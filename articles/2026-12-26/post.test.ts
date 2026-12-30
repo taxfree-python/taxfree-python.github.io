@@ -1,0 +1,56 @@
+import { expect, it } from 'vitest';
+import { createArticleBlockRegex } from '@/lib/article-blocks';
+import { getPost } from '@/lib/posts';
+import { blockNames } from './data';
+
+const post = getPost('2026-12-26');
+
+it('presents the linear algebra behind LoRA and ends with a summary and references', async () => {
+  const { title, contentHtml } = await post;
+  expect(title).toBe('LoRA を線形代数から理解する');
+  const headings = [...contentHtml.matchAll(/<h2\b[^>]*>(.*?)<\/h2>/g)];
+  expect(headings.map(match => match[1])).toEqual([
+    'あらためて LoRA とは',
+    'Fine-tuning に必要な自由度と intrinsic dimension',
+    'LoRA で表せる重みの差分',
+    'LoRA の初期化と最適化',
+    'LoRA 原論文の実験結果',
+    'まとめ',
+    'References',
+  ]);
+});
+
+it('includes all three figures in reading order', async () => {
+  const { contentHtml } = await post;
+  const names = [...contentHtml.matchAll(createArticleBlockRegex())].map(match => match[1]);
+  expect(blockNames).toEqual(['search', 'read', 'factors']);
+  expect(names).toEqual(blockNames);
+});
+
+it('numbers the figures and the table from the LoRA paper', async () => {
+  const { contentHtml } = await post;
+  const captions = [...contentHtml.matchAll(/<p class="article-caption">([図表] \d+)\./g)];
+  expect(captions.map(match => match[1])).toEqual(['図 1', '図 2', '図 3', '表 1']);
+  expect(contentHtml).toContain('原論文 Table 6');
+});
+
+it('renders the derivations as display math without KaTeX errors', async () => {
+  const { contentHtml } = await post;
+  expect(contentHtml).toContain('class="katex-display"');
+  expect(contentHtml).not.toContain('katex-error');
+});
+
+it('keeps citations in the text and links paper titles in References', async () => {
+  const { contentHtml } = await post;
+  const [body, references] = contentHtml.split('>References</h2>');
+  expect(body).not.toMatch(/arxiv\.org|aclanthology\.org/);
+  expect(body).toContain('Hu et al. (2021), §7.2');
+  expect(body).toContain('Li et al. (2018) の Figure 1');
+  expect(body).toContain('Aghajanyan et al. (2021), §4.1');
+  const papers = [...references!.matchAll(/<a [^>]*href="([^"]+)"[^>]*><em>[^<]+<\/em><\/a>/g)];
+  expect(papers.map(m => m[1])).toEqual([
+    'https://aclanthology.org/2021.acl-long.568/',
+    'https://arxiv.org/abs/2106.09685v2',
+    'https://arxiv.org/abs/1804.08838',
+  ]);
+});
