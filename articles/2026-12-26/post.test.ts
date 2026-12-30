@@ -40,13 +40,29 @@ it('renders the derivations as display math without KaTeX errors', async () => {
   expect(contentHtml).not.toContain('katex-error');
 });
 
-it('keeps citations in the text and links paper titles in References', async () => {
+it('links author-year citations directly to papers', async () => {
   const { contentHtml } = await post;
-  const [body, references] = contentHtml.split('>References</h2>');
-  expect(body).not.toMatch(/arxiv\.org|aclanthology\.org/);
-  expect(body).toContain('Hu et al. (2021), §7.2');
-  expect(body).toContain('Li et al. (2018) の Figure 1');
-  expect(body).toContain('Aghajanyan et al. (2021), §4.1');
+  const [body] = contentHtml.split('>References</h2>');
+  const citations = [...body.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+ et al\.[^<]*)<\/a>/g)];
+  const hu = 'https://arxiv.org/abs/2106.09685v2';
+  const li = 'https://arxiv.org/abs/1804.08838';
+  const aghajanyan = 'https://aclanthology.org/2021.acl-long.568/';
+  expect(citations.map(m => [m[2], m[1]])).toEqual([
+    ['Hu et al., 2021', hu],
+    ['Hu et al. (2021)', hu],
+    ['Li et al. (2018)', li],
+    ['Li et al. (2018)', li],
+    ['Aghajanyan et al. (2021)', aghajanyan],
+    ['Aghajanyan et al., 2021', aghajanyan],
+    ['Hu et al. (2021)', hu],
+    ['Hu et al. (2021)', hu],
+  ]);
+  expect(body).toContain('Aghajanyan et al., 2021</a>)。');
+});
+
+it('links paper titles in References', async () => {
+  const { contentHtml } = await post;
+  const [, references] = contentHtml.split('>References</h2>');
   const papers = [...references!.matchAll(/<a [^>]*href="([^"]+)"[^>]*><em>[^<]+<\/em><\/a>/g)];
   expect(papers.map(m => m[1])).toEqual([
     'https://aclanthology.org/2021.acl-long.568/',
