@@ -42,7 +42,9 @@ it('renders the derivations as display math without KaTeX errors', async () => {
 
 it('links author-year citations directly to papers', async () => {
   const { contentHtml } = await post;
-  const [body] = contentHtml.split('>References</h2>');
+  const referencesStart = contentHtml.indexOf('>References</h2>');
+  expect(referencesStart).toBeGreaterThan(0);
+  const body = contentHtml.slice(0, referencesStart);
   const citations = [...body.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+ et al\.[^<]*)<\/a>/g)];
   const hu = 'https://arxiv.org/abs/2106.09685v2';
   const li = 'https://arxiv.org/abs/1804.08838';
