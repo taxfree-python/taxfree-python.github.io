@@ -7,7 +7,7 @@ const post = getPost('2026-12-26');
 
 it('presents the linear algebra behind LoRA and ends with a summary and references', async () => {
   const { title, contentHtml } = await post;
-  expect(title).toBe('LoRA を線形代数から理解する');
+  expect(title).toBe('LoRA の整理');
   const headings = [...contentHtml.matchAll(/<h2\b[^>]*>(.*?)<\/h2>/g)];
   expect(headings.map(match => match[1])).toEqual([
     'あらためて LoRA とは',
